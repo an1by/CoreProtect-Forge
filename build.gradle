@@ -1,51 +1,144 @@
-import org.apache.tools.ant.filters.ReplaceTokens
+buildscript {
+    repositories {
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT'
+    }
+}
 
 plugins {
-    id 'java'
+    id 'eclipse'
+    id 'idea'
+    id 'net.minecraftforge.gradle' version '[6.0.16,6.2)'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.+'
     id 'com.github.johnrengelman.shadow' version '8.1.1'
-    id 'com.palantir.git-version' version '0.13.0'
+}
+apply plugin: 'com.github.johnrengelman.shadow'
+apply plugin: 'org.spongepowered.mixin'
+
+
+group = project.mod_group_id
+version = project.project_version
+
+var mod_id = project.mod_id
+
+base {
+    archivesName = mod_id
 }
 
-group = 'net.coreprotect'
-String projectVersion = '22.4'
-String projectBranch = ''
-version = projectVersion // `version` might be modified, we don't always want that (e.g. plugin.yml)
-description = 'Provides block protection for your server.'
-sourceCompatibility = '21'
-
-if (System.getenv("BUILD_NUMBER") != null) {
-    // Being built in Jenkins, append Build ID
-    version += "-${System.getenv("BUILD_NUMBER")}"
-} else if (!(version ==~ '^[^.]*\\.[^.]*\\.[^.]*$')) { // Thanks https://stackoverflow.com/a/9949200/1709894
-    // Append the Git hash if 'version' has less than two periods
-    version += "-${gitVersion()}"
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
 }
-logger.info("Building version $version")
+
+configurations {
+    shade
+    compile.extendsFrom shade
+}
+
+minecraft {
+    mappings channel: project.mapping_channel, version: project.mapping_version
+
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+        }
+
+        client {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        gameTestServer {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        data {
+            workingDirectory project.file('run-data')
+
+            args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, "${mod_id}.refmap.json"
+
+    config "${mod_id}.mixins.json"
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 repositories {
-    maven { url = 'https://hub.spigotmc.org/nexus/content/groups/public/' }
-    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
-    maven { url = 'https://repo.codemc.org/repository/maven-public/' }
+    mavenLocal()
+    maven { url = "https://maven.enginehub.org/repo/" }
 }
 
 dependencies {
-    implementation(platform("com.intellectualsites.bom:bom-newest:1.45")) // Ref: https://github.com/IntellectualSites/bom
-    compileOnly("com.fastasyncworldedit:FastAsyncWorldEdit-Core")
-    compileOnly("com.fastasyncworldedit:FastAsyncWorldEdit-Bukkit")
-    compileOnly 'io.papermc.paper:paper-api:1.21-R0.1-SNAPSHOT'
-    implementation 'org.bstats:bstats-bukkit-lite:1.8'
+    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+
     implementation 'com.zaxxer:HikariCP:5.0.1'
+
+    compileOnly("com.sk89q.worldedit:worldedit-forge-mc1.20:7.3.0-SNAPSHOT")
+
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
-jar {
-    archiveClassifier.set("original")
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version   : project.minecraft_version, minecraft_version_range: project.minecraft_version_range,
+            forge_version       : project.forge_version, forge_version_range: project.forge_version_range,
+            loader_version_range: project.loader_version_range,
+            mod_id              : mod_id, mod_name: project.mod_name, mod_license: project.mod_license, mod_version: project.project_version,
+            mod_authors         : project.mod_authors, mod_description: project.mod_description,
+    ]
+
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
 }
 
-artifacts {
-    archives shadowJar
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                "Specification-Title"     : mod_id,
+                "Specification-Vendor"    : project.mod_authors,
+                "Specification-Version"   : "1", // We are version 1 of ourselves
+                "Implementation-Title"    : project.mod_name,
+                "Implementation-Version"  : project.jar.archiveVersion,
+                "Implementation-Vendor"   : project.mod_authors,
+                "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+        ])
+    }
+
+    finalizedBy 'reobfJar'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+sourceSets.each {
+    def dir = layout.buildDirectory.dir("sourcesSets/$it.name")
+    it.output.resourcesDir = dir
+    it.java.destinationDirectory = dir
 }
 
 shadowJar {
+    configurations = [project.configurations.shade]
+    archiveAppendix.set("Forge")
+
     dependencies {
         // #toString because #getGroup technically returns an Object
         relocate('org.bstats', project.group.toString())
@@ -58,32 +151,8 @@ shadowJar {
     archiveClassifier.set(null)
 }
 
-ext {
-    author = 'Intelli'
-
-    resourceTokens = [
-            'project.version': projectVersion,
-            'project.branch': projectBranch,
-    ]
+reobf {
+    shadowJar {}
 }
-
-processResources {
-    include 'plugin.yml'
-    // Whole lotta boilerplate to get the same functionality as Maven here.
-    // Replace this if Gradle ever lets us configure the filter before filtering.
-    filter(new Transformer<String, String>() {
-        @Override
-        String transform(String s) {
-            ReplaceTokens replaceTokens = new ReplaceTokens(new StringReader(s))
-            replaceTokens.setBeginToken('${')
-            replaceTokens.setEndToken('}')
-            resourceTokens.forEach { key, val ->
-                def token = new ReplaceTokens.Token()
-                token.setKey(key.toString())
-                token.setValue(val.toString())
-                replaceTokens.addConfiguredToken(token)
-            }
-            return replaceTokens.readLines().join('\n')
-        }
-    })
-}
+tasks.build.dependsOn reobfShadowJar
+jar.finalizedBy('reobfShadowJar')

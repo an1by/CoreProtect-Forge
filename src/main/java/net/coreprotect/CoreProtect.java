@@ -4,6 +4,7 @@ import java.io.File;
 import java.util.Iterator;
 import java.util.Map.Entry;
 
+import net.minecraftforge.fml.common.Mod;
 import org.bstats.bukkit.MetricsLite;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -31,7 +32,9 @@ import net.coreprotect.utility.Color;
 import net.coreprotect.utility.Teleport;
 import net.coreprotect.utility.Util;
 
-public final class CoreProtect extends JavaPlugin {
+@Mod(CoreProtect.MOD_ID)
+public final class CoreProtect {
+    public static final String MOD_ID = "coreprotect";
 
     private static CoreProtect instance;
 
